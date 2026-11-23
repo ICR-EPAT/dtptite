@@ -432,3 +432,85 @@ test_that("n_min validates input", {
     )
   )
 })
+
+# ===== Issue #38: monitoring modes do not eliminate doses ==================
+
+test_that("numeric dose ignores a non-monitored dose that fails the check (#38)", {
+  # Example from issue #38: doses 1-2 safe, 2/3 DLTs at dose 3.
+  # Pr(p_3 > 0.25) = 0.902 under Be(0.25, 0.75), above confidence = 0.7.
+  crm <- get_dfcrm_tite(skeleton = c(0.03, 0.07, 0.20, 0.30, 0.40),
+                        target = target, model = "empiric",
+                        scale = sqrt(1.34))
+  outcomes <- data.frame(dose = c(1, 1, 1, 2, 2, 2, 3, 3, 3),
+                         tox  = c(0, 0, 0, 0, 0, 0, 1, 1, 0),
+                         weight = 1, cohort = 1:9)
+  base <- crm %>% fit(outcomes)
+  fit_obj <- crm %>%
+    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
+                                    confidence = 0.7, n_min = 2) %>%
+    fit(outcomes)
+
+  expect_gt(dtptite:::.bb_exceedance_probs(fit_obj)[3], 0.7)
+  expect_true(continue(fit_obj))
+  expect_equal(recommended_dose(fit_obj), recommended_dose(base))
+  expect_equal(recommended_dose(fit_obj), 3)
+  expect_equal(dose_admissible(fit_obj), dose_admissible(base))
+})
+
+test_that("numeric dose with dont_skip_doses cannot land on a failing dose (#38)", {
+  # 3/3 DLTs at dose 2, then 0/3 at dose 4. The old elimination clamped the
+  # recommendation below dose 2; dont_skip_doses(when_deescalating = TRUE)
+  # then raised it to dose 3. With monitoring only, the chain should equal
+  # the same design without the stopping rule.
+  outcomes <- data.frame(dose = c(1, 1, 1, 2, 2, 2, 4, 4, 4),
+                         tox  = c(0, 0, 0, 1, 1, 1, 0, 0, 0),
+                         weight = 1, cohort = 1:9)
+  base <- get_dfcrm_tite(skeleton = skeleton, target = target) %>%
+    dont_skip_doses(when_deescalating = TRUE) %>%
+    fit(outcomes)
+  fit_obj <- get_dfcrm_tite(skeleton = skeleton, target = target) %>%
+    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
+                                    confidence = 0.7) %>%
+    dont_skip_doses(when_deescalating = TRUE) %>%
+    fit(outcomes)
+
+  expect_true(continue(fit_obj))
+  expect_equal(recommended_dose(fit_obj), recommended_dose(base))
+  expect_true(all(dose_admissible(fit_obj)))
+})
+
+test_that("dose = 'recommended' stops but does not eliminate other doses", {
+  # 3/3 DLTs at dose 3; parent recommends dose 1 or 2, which are safe.
+  outcomes <- data.frame(dose = c(1, 1, 1, 3, 3, 3),
+                         tox  = c(0, 0, 0, 1, 1, 1),
+                         weight = 1, cohort = 1:6)
+  fit_obj <- fit_with_stop(outcomes, dose = "recommended")
+  rec <- recommended_dose(fit_obj$parent)
+  expect_lt(rec, 3)
+
+  expect_true(continue(fit_obj))
+  expect_equal(recommended_dose(fit_obj), rec)
+  expect_true(all(dose_admissible(fit_obj)))
+})
+
+test_that("confidence is a strict inequality in both modes", {
+  # 1/1 DLT at dose 1 under the default Be(0.25, 0.75) prior:
+  # exceedance = 1 - pbeta(0.25, 1.25, 0.75), about 0.868
+  outcomes <- data.frame(dose = 1, tox = 1, weight = 1, cohort = 1)
+  ex <- 1 - pbeta(target, target + 1, 1 - target)
+  expect_equal(dtptite:::.bb_exceedance_probs(fit_with_stop(outcomes))[1], ex)
+
+  at_cutoff <- fit_with_stop(outcomes, confidence = ex)
+  expect_true(continue(at_cutoff))
+  expect_false(is.na(recommended_dose(at_cutoff)))
+
+  any_at_cutoff <- fit_with_stop(outcomes, dose = "any", confidence = ex)
+  expect_true(continue(any_at_cutoff))
+  expect_true(all(dose_admissible(any_at_cutoff)))
+
+  below_cutoff <- fit_with_stop(outcomes, confidence = 0.86)
+  expect_false(continue(below_cutoff))
+  any_below_cutoff <- fit_with_stop(outcomes, dose = "any", confidence = 0.86)
+  expect_false(continue(any_below_cutoff))
+  expect_false(dose_admissible(any_below_cutoff)[1])
+})

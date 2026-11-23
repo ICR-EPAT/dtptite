@@ -19,7 +19,8 @@ stop_for_beta_binomial_toxicity(
 
 \item{dose}{Which dose(s) to monitor. A numeric scalar (e.g. \code{1}),
 numeric vector (e.g. \code{c(1, 2)}), \code{"recommended"}, or \code{"any"}.
-Default: \code{1}.}
+Default: \code{1}. See the description for how numeric doses and \code{"any"}
+differ.}
 
 \item{tox_threshold}{Toxicity probability threshold. Required.}
 
@@ -40,6 +41,27 @@ A \code{beta_binom_tox_selector_factory} object.
 Creates a stopping decorator that monitors one or more doses and halts
 the trial when the posterior probability of the true toxicity rate
 exceeding \code{tox_threshold} is greater than \code{confidence}.
+}
+\details{
+The decorator works in one of two modes, chosen by \code{dose}:
+\itemize{
+\item \strong{Monitoring} (numeric \code{dose}, or \code{"recommended"}): the trial stops
+(\code{continue()} is \code{FALSE}, \code{recommended_dose()} is \code{NA}) when a
+monitored dose fails the check. Otherwise the parent's recommendation
+and \code{dose_admissible()} pass through unchanged, and no dose is
+eliminated. Use \code{dose = 1} for early stopping with TITE-CRM, which has
+no dose elimination. With TITE-BOIN, \code{dose = 1} is the analogue of the
+BOIN/TITEgBOIN \code{extrasafe} rule (there with \code{confidence = cutoff.eli - offset}).
+\item \strong{Elimination} (\code{dose = "any"}): every dose with at least \code{n_min}
+patients is checked. A dose that fails the check is marked
+inadmissible, along with all doses above it, and \code{recommended_dose()}
+is clamped to the highest admissible dose. The trial stops when no
+admissible dose remains at or below the parent's recommendation. This
+is the BOIN/TITEgBOIN \code{cutoff.eli} elimination rule.
+}
+
+The two can be chained, e.g. BOIN elimination plus extra-safe stopping:
+\code{stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95, ...) |> stop_for_beta_binomial_toxicity(dose = 1, confidence = 0.90, ...)}.
 }
 \examples{
 library(escalation)

@@ -41,7 +41,9 @@ test_that("1c: All dose_admissible are TRUE (barebone)", {
 test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
   skip_if_not_installed("TITEgBOIN")
 
-  # BOIN elimination uses Beta(0.5, 0.5) Jeffreys prior with cutoff.eli = 0.95
+  # TITEgBOIN elimination: Pr(p > target | Beta(y + 1, n - y + 1)) > cutoff.eli
+  # with cutoff.eli = 0.95, cascading to all higher doses. In dtptite that is
+  # dose = "any" with a = b = 1.
 
   # --- Scenario A: dose 1 too toxic -> stop trial ---
   df_a <- data.frame(
@@ -58,8 +60,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
   expect_equal(tg_a$earlystop, 1)
 
   model_a <- get_boin_tite(5, target) %>%
-    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
-                                    confidence = 0.95, a = 0.5, b = 0.5)
+    stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
+                                    confidence = 0.95, a = 1, b = 1)
   fit_a <- model_a %>% fit(df_a)
 
   expect_false(continue(fit_a))
@@ -82,8 +84,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
   expect_equal(tg_b$d, 1)
 
   model_b <- get_boin_tite(5, target) %>%
-    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
-                                    confidence = 0.95, a = 0.5, b = 0.5)
+    stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
+                                    confidence = 0.95, a = 1, b = 1)
   fit_b <- model_b %>% fit(df_b)
 
   expect_true(continue(fit_b))
@@ -108,8 +110,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
   expect_equal(tg_c$d, 1)
 
   model_c <- get_boin_tite(5, target) %>%
-    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
-                                    confidence = 0.95, a = 0.5, b = 0.5)
+    stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
+                                    confidence = 0.95, a = 1, b = 1)
   fit_c <- model_c %>% fit(df_c)
 
   expect_true(continue(fit_c))
@@ -545,4 +547,74 @@ test_that("prob_tox_exceeds and prob_tox_quantile work correctly", {
   expect_length(mpt, 5)
   expected_median <- qbeta(0.5, 1 + 1, 1 + 3 - 1)
   expect_equal(mpt[1], expected_median)
+})
+
+# ===== Group 6: Beta-binomial modes with TITE-BOIN (#38) =====================
+
+test_that("6a: dose = 1 on TITE-BOIN is extra-safe stopping only", {
+  # Dose 1 safe, 3/3 DLTs at dose 2. A dose-1-only rule must not eliminate
+  # dose 2; the bare BOIN recommendation passes through.
+  df <- data.frame(dose = c(1, 1, 1, 2, 2, 2), tox = c(0, 0, 0, 1, 1, 1),
+                   weight = rep(1, 6), cohort = c(1, 1, 1, 2, 2, 2))
+  bare <- get_boin_tite(5, target) %>% fit(df)
+  fit_obj <- get_boin_tite(5, target) %>%
+    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
+                                    confidence = 0.95, a = 1, b = 1) %>%
+    fit(df)
+
+  expect_true(continue(fit_obj))
+  expect_equal(recommended_dose(fit_obj), recommended_dose(bare))
+  expect_true(all(dose_admissible(fit_obj)))
+
+  # Dose 1 fails the extra-safe check -> trial stops
+  df_stop <- data.frame(dose = c(1, 1, 1), tox = c(1, 1, 1),
+                        weight = c(1, 1, 1), cohort = 1:3)
+  fit_stop <- get_boin_tite(5, target) %>%
+    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
+                                    confidence = 0.95 - 0.05, a = 1, b = 1) %>%
+    fit(df_stop)
+  expect_false(continue(fit_stop))
+  expect_true(is.na(recommended_dose(fit_stop)))
+})
+
+test_that("6b: chained elimination + extra-safe matches TITEgBOIN next-dose", {
+  skip_if_not_installed("TITEgBOIN")
+  cutoff.eli <- 0.95
+  offset <- 0.05
+  design <- get_boin_tite(5, target) %>%
+    stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
+                                    confidence = cutoff.eli, a = 1, b = 1) %>%
+    stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
+                                    confidence = cutoff.eli - offset,
+                                    a = 1, b = 1)
+
+  # Dose 2 at 2/3 DLTs: Pr = 0.949, between cutoff.eli - offset (0.90) and
+  # cutoff.eli (0.95). Only the "any" cutoff applies away from dose 1, so
+  # dose 2 must stay admissible.
+  df <- data.frame(dose = c(1, 1, 1, 2, 2, 2), tox = c(0, 0, 0, 1, 1, 0),
+                   weight = rep(1, 6), cohort = c(1, 1, 1, 2, 2, 2))
+  tg <- TITEgBOIN::next_TITE_QuasiBOIN(
+    target = target, n = c(3, 3, 0, 0, 0), npend = c(0, 0, 0, 0, 0),
+    y = c(0, 2, 0, 0, 0), ft = c(0, 0, 0, 0, 0), d = 2, maxt = 28,
+    cutoff.eli = cutoff.eli, extrasafe = TRUE, offset = offset, Neli = 3,
+    gdesign = FALSE, print_d = FALSE
+  )
+  fit_obj <- design %>% fit(df)
+  expect_true(continue(fit_obj))
+  expect_true(dose_admissible(fit_obj)[2])
+  expect_equal(recommended_dose(fit_obj), tg$d)
+
+  # Dose 1 at 2/3 DLTs, current dose 1: Pr = 0.949 > 0.90 -> extra-safe stop
+  df_stop <- data.frame(dose = c(1, 1, 1), tox = c(1, 1, 0),
+                        weight = c(1, 1, 1), cohort = 1:3)
+  tg_stop <- TITEgBOIN::next_TITE_QuasiBOIN(
+    target = target, n = c(3, 0, 0, 0, 0), npend = c(0, 0, 0, 0, 0),
+    y = c(2, 0, 0, 0, 0), ft = c(0, 0, 0, 0, 0), d = 1, maxt = 28,
+    cutoff.eli = cutoff.eli, extrasafe = TRUE, offset = offset, Neli = 3,
+    gdesign = FALSE, print_d = FALSE
+  )
+  expect_equal(tg_stop$earlystop, 1)
+  fit_stop <- design %>% fit(df_stop)
+  expect_false(continue(fit_stop))
+  expect_true(is.na(recommended_dose(fit_stop)))
 })

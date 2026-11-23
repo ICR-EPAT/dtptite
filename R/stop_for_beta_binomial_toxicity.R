@@ -1,7 +1,10 @@
-# Beta-Binomial conjugate stopping rule for (DTP)-TITE-CRM
+# Beta-Binomial conjugate stopping rule for (DTP)-TITE-CRM and TITE-BOIN
 #
-# Stops the trial when the posterior probability of excess toxicity
-# at a monitored dose exceeds a confidence threshold.
+# Numeric dose / "recommended": stops the trial when the posterior
+# probability of excess toxicity at a monitored dose exceeds a confidence
+# threshold; no dose elimination.
+# dose = "any": BOIN-style elimination of each failing dose and all doses
+# above it; stops when no admissible dose remains.
 #
 # Prior:     p ~ Beta(a, b)
 # Posterior: p | data ~ Beta(a + s, b + n - s)
@@ -15,10 +18,32 @@
 #' the trial when the posterior probability of the true toxicity rate
 #' exceeding `tox_threshold` is greater than `confidence`.
 #'
+#' The decorator works in one of two modes, chosen by `dose`:
+#'
+#' * **Monitoring** (numeric `dose`, or `"recommended"`): the trial stops
+#'   (`continue()` is `FALSE`, `recommended_dose()` is `NA`) when a
+#'   monitored dose fails the check. Otherwise the parent's recommendation
+#'   and `dose_admissible()` pass through unchanged, and no dose is
+#'   eliminated. Use `dose = 1` for early stopping with TITE-CRM, which has
+#'   no dose elimination. With TITE-BOIN, `dose = 1` is the analogue of the
+#'   BOIN/TITEgBOIN `extrasafe` rule (there with `confidence = cutoff.eli -
+#'   offset`).
+#' * **Elimination** (`dose = "any"`): every dose with at least `n_min`
+#'   patients is checked. A dose that fails the check is marked
+#'   inadmissible, along with all doses above it, and `recommended_dose()`
+#'   is clamped to the highest admissible dose. The trial stops when no
+#'   admissible dose remains at or below the parent's recommendation. This
+#'   is the BOIN/TITEgBOIN `cutoff.eli` elimination rule.
+#'
+#' The two can be chained, e.g. BOIN elimination plus extra-safe stopping:
+#' `stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95, ...) |>
+#' stop_for_beta_binomial_toxicity(dose = 1, confidence = 0.90, ...)`.
+#'
 #' @param parent_selector_factory A `selector_factory` object.
 #' @param dose Which dose(s) to monitor. A numeric scalar (e.g. `1`),
 #'   numeric vector (e.g. `c(1, 2)`), `"recommended"`, or `"any"`.
-#'   Default: `1`.
+#'   Default: `1`. See the description for how numeric doses and `"any"`
+#'   differ.
 #' @param tox_threshold Toxicity probability threshold. Required.
 #' @param confidence Posterior exceedance cutoff (default: `0.88`).
 #' @param a,b Beta prior hyperparameters. When `NULL` (default), resolved
@@ -162,7 +187,7 @@ beta_binom_tox_selector <- function(parent_selector, dose, tox_threshold,
 
   for (d in dose) {
     if (d >= 1 && d <= length(exceedance) &&
-        !is.na(exceedance[d]) && exceedance[d] >= x$confidence) {
+        !is.na(exceedance[d]) && exceedance[d] > x$confidence) {
       return(TRUE)
     }
   }
@@ -182,7 +207,9 @@ continue.beta_binom_tox_selector <- function(x, ...) {
 recommended_dose.beta_binom_tox_selector <- function(x, ...) {
   if (.bb_should_stop(x)) return(NA)
   rec <- recommended_dose(x$parent, ...)
-  if (is.na(rec)) return(NA)  # nocov
+  # Monitoring modes (numeric dose, "recommended") only stop the trial;
+  # they pass the parent's recommendation through unchanged.
+  if (!identical(x$dose, "any") || is.na(rec)) return(rec)
 
   admissible <- dose_admissible(x)
   if (admissible[rec]) return(rec)
@@ -195,9 +222,13 @@ recommended_dose.beta_binom_tox_selector <- function(x, ...) {
 
 #' @export
 dose_admissible.beta_binom_tox_selector <- function(x, ...) {
-  exceedance <- .bb_exceedance_probs(x)
   parent_admissible <- dose_admissible(x$parent, ...)
-  inadmissible <- !is.na(exceedance) & exceedance >= x$confidence
+  # Only dose = "any" eliminates doses. Monitoring modes leave the parent's
+  # admissibility untouched, so e.g. TITE-CRM keeps its no-elimination design.
+  if (!identical(x$dose, "any")) return(parent_admissible)
+
+  exceedance <- .bb_exceedance_probs(x)
+  inadmissible <- !is.na(exceedance) & exceedance > x$confidence
 
   # Cascade: if dose d is eliminated, all doses above d are also eliminated
   # (matches BOIN/TITEgBOIN elimination rule)
