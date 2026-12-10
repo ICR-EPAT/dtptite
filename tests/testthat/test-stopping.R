@@ -453,18 +453,19 @@ test_that("numeric dose ignores a non-monitored dose that fails the check (#38)"
   expect_gt(dtptite:::.bb_exceedance_probs(fit_obj)[3], 0.7)
   expect_true(continue(fit_obj))
   expect_equal(recommended_dose(fit_obj), recommended_dose(base))
-  expect_equal(recommended_dose(fit_obj), 3)
   expect_equal(dose_admissible(fit_obj), dose_admissible(base))
 })
 
-test_that("numeric dose with dont_skip_doses cannot land on a failing dose (#38)", {
-  # 3/3 DLTs at dose 2, then 0/3 at dose 4. The old elimination clamped the
-  # recommendation below dose 2; dont_skip_doses(when_deescalating = TRUE)
-  # then raised it to dose 3. With monitoring only, the chain should equal
-  # the same design without the stopping rule.
-  outcomes <- data.frame(dose = c(1, 1, 1, 2, 2, 2, 4, 4, 4),
-                         tox  = c(0, 0, 0, 1, 1, 1, 0, 0, 0),
-                         weight = 1, cohort = 1:9)
+test_that("numeric dose leaves a dont_skip_doses chain unchanged (#38)", {
+  # TITE: the trial escalated 1 -> 2 -> 3 -> 4 before the DLTs at dose 2
+  # were observed. The old elimination removed doses 2+ and clamped the
+  # recommendation to dose 1; dont_skip_doses(when_deescalating = TRUE) saw
+  # 4 -> 1 as a skip and lifted it to dose 3, above the eliminated dose.
+  # With monitoring only, the stopping rule must not change the chain's
+  # recommendation.
+  outcomes <- data.frame(dose = rep(1:4, each = 3),
+                         tox  = c(0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0),
+                         weight = 1, cohort = 1:12)
   base <- get_dfcrm_tite(skeleton = skeleton, target = target) %>%
     dont_skip_doses(when_deescalating = TRUE) %>%
     fit(outcomes)

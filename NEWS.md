@@ -1,4 +1,4 @@
-# dtptite (development version)
+# dtptite 0.1.0.9 (development version)
 
 * `stop_for_beta_binomial_toxicity()` with a numeric `dose` (or
   `"recommended"`) now only monitors the named dose(s): it stops the trial

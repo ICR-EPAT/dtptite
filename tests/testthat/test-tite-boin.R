@@ -43,7 +43,7 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
 
   # TITEgBOIN elimination: Pr(p > target | Beta(y + 1, n - y + 1)) > cutoff.eli
   # with cutoff.eli = 0.95, cascading to all higher doses. In dtptite that is
-  # dose = "any" with a = b = 1.
+  # dose = "any" with a = b = 1 and n_min = Neli = 3.
 
   # --- Scenario A: dose 1 too toxic -> stop trial ---
   df_a <- data.frame(
@@ -61,7 +61,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
 
   model_a <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
-                                    confidence = 0.95, a = 1, b = 1)
+                                    confidence = 0.95, a = 1, b = 1,
+                                    n_min = 3)
   fit_a <- model_a %>% fit(df_a)
 
   expect_false(continue(fit_a))
@@ -85,7 +86,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
 
   model_b <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
-                                    confidence = 0.95, a = 1, b = 1)
+                                    confidence = 0.95, a = 1, b = 1,
+                                    n_min = 3)
   fit_b <- model_b %>% fit(df_b)
 
   expect_true(continue(fit_b))
@@ -111,7 +113,8 @@ test_that("1d: Dose elimination via decorator matches TITEgBOIN", {
 
   model_c <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
-                                    confidence = 0.95, a = 1, b = 1)
+                                    confidence = 0.95, a = 1, b = 1,
+                                    n_min = 3)
   fit_c <- model_c %>% fit(df_c)
 
   expect_true(continue(fit_c))
@@ -559,7 +562,8 @@ test_that("6a: dose = 1 on TITE-BOIN is extra-safe stopping only", {
   bare <- get_boin_tite(5, target) %>% fit(df)
   fit_obj <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
-                                    confidence = 0.95, a = 1, b = 1) %>%
+                                    confidence = 0.95, a = 1, b = 1,
+                                    n_min = 3) %>%
     fit(df)
 
   expect_true(continue(fit_obj))
@@ -571,7 +575,8 @@ test_that("6a: dose = 1 on TITE-BOIN is extra-safe stopping only", {
                         weight = c(1, 1, 1), cohort = 1:3)
   fit_stop <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
-                                    confidence = 0.95 - 0.05, a = 1, b = 1) %>%
+                                    confidence = 0.95 - 0.05, a = 1, b = 1,
+                                    n_min = 3) %>%
     fit(df_stop)
   expect_false(continue(fit_stop))
   expect_true(is.na(recommended_dose(fit_stop)))
@@ -583,10 +588,11 @@ test_that("6b: chained elimination + extra-safe matches TITEgBOIN next-dose", {
   offset <- 0.05
   design <- get_boin_tite(5, target) %>%
     stop_for_beta_binomial_toxicity(dose = "any", tox_threshold = target,
-                                    confidence = cutoff.eli, a = 1, b = 1) %>%
+                                    confidence = cutoff.eli, a = 1, b = 1,
+                                    n_min = 3) %>%
     stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = target,
                                     confidence = cutoff.eli - offset,
-                                    a = 1, b = 1)
+                                    a = 1, b = 1, n_min = 3)
 
   # Dose 2 at 2/3 DLTs: Pr = 0.949, between cutoff.eli - offset (0.90) and
   # cutoff.eli (0.95). Only the "any" cutoff applies away from dose 1, so

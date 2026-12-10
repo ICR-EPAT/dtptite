@@ -27,7 +27,7 @@
 #'   eliminated. Use `dose = 1` for early stopping with TITE-CRM, which has
 #'   no dose elimination. With TITE-BOIN, `dose = 1` is the analogue of the
 #'   BOIN/TITEgBOIN `extrasafe` rule (there with `confidence = cutoff.eli -
-#'   offset`).
+#'   offset` and `n_min = Neli`).
 #' * **Elimination** (`dose = "any"`): every dose with at least `n_min`
 #'   patients is checked. A dose that fails the check is marked
 #'   inadmissible, along with all doses above it, and `recommended_dose()`
@@ -35,9 +35,13 @@
 #'   admissible dose remains at or below the parent's recommendation. This
 #'   is the BOIN/TITEgBOIN `cutoff.eli` elimination rule.
 #'
-#' The two can be chained, e.g. BOIN elimination plus extra-safe stopping:
-#' `stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95, ...) |>
-#' stop_for_beta_binomial_toxicity(dose = 1, confidence = 0.90, ...)`.
+#' The two can be chained, e.g. BOIN elimination plus extra-safe stopping,
+#' with `n_min = 3` to match TITEgBOIN's `Neli = 3`:
+#' `stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95,
+#' n_min = 3, ...) |> stop_for_beta_binomial_toxicity(dose = 1,
+#' confidence = 0.90, n_min = 3, ...)`. TITEgBOIN applies `extrasafe` only
+#' while the current dose is 1; `dose = 1` here checks dose 1 at every
+#' decision.
 #'
 #' @param parent_selector_factory A `selector_factory` object.
 #' @param dose Which dose(s) to monitor. A numeric scalar (e.g. `1`),
@@ -92,6 +96,8 @@ stop_for_beta_binomial_toxicity <- function(parent_selector_factory,
   x <- list(
     parent = parent_selector_factory,
     dose = dose,
+    # "eliminate" (dose = "any") or "monitor" (numeric dose, "recommended")
+    mode = if (identical(dose, "any")) "eliminate" else "monitor",
     tox_threshold = tox_threshold,
     confidence = confidence,
     a = a,
@@ -120,6 +126,7 @@ fit.beta_binom_tox_selector_factory <- function(selector_factory,
   beta_binom_tox_selector(
     parent_selector = parent_selector,
     dose = selector_factory$dose,
+    mode = selector_factory$mode,
     tox_threshold = selector_factory$tox_threshold,
     confidence = selector_factory$confidence,
     a = a,
@@ -130,11 +137,12 @@ fit.beta_binom_tox_selector_factory <- function(selector_factory,
 
 # -- Selector constructor ----------------------------------------------
 
-beta_binom_tox_selector <- function(parent_selector, dose, tox_threshold,
-                                    confidence, a, b, n_min) {
+beta_binom_tox_selector <- function(parent_selector, dose, mode,
+                                    tox_threshold, confidence, a, b, n_min) {
   l <- list(
     parent = parent_selector,
     dose = dose,
+    mode = mode,
     tox_threshold = tox_threshold,
     confidence = confidence,
     a = a,
@@ -164,34 +172,48 @@ beta_binom_tox_selector <- function(parent_selector, dose, tox_threshold,
   exceedance
 }
 
-.bb_should_stop <- function(x) {
+# Admissibility in elimination mode: a dose failing the check is
+# inadmissible, and so is every dose above it (BOIN/TITEgBOIN rule).
+.bb_eliminate <- function(x, ...) {
+  parent_admissible <- dose_admissible(x$parent, ...)
   exceedance <- .bb_exceedance_probs(x)
-  dose <- x$dose
+  inadmissible <- !is.na(exceedance) & exceedance > x$confidence
+  first_elim <- which(inadmissible)[1]
+  if (!is.na(first_elim)) {
+    inadmissible[first_elim:length(inadmissible)] <- TRUE
+  }
+  parent_admissible & !inadmissible
+}
 
-  if (is.character(dose)) {
-    if (dose == "any") {
-      # Elimination mode: individual doses are marked inadmissible via
-      # dose_admissible(); the trial stops only when no admissible dose
-      # can be recommended (i.e. all reachable doses are eliminated).
-      admissible <- dose_admissible(x)
-      rec <- recommended_dose(x$parent)
-      if (is.na(rec)) return(TRUE)  # nocov
-      return(!any(admissible[seq_len(rec)]))
-    }
-    if (dose == "recommended") {
-      rec <- recommended_dose(x$parent)
-      if (is.na(rec)) return(FALSE)  # nocov
-      dose <- rec
-    }
+# One pass over the fitted selector: whether the rule stops the trial and
+# the dose it recommends. continue() and recommended_dose() both use this,
+# so the two cannot disagree.
+.bb_decide <- function(x, ...) {
+  rec <- recommended_dose(x$parent, ...)
+
+  if (x$mode == "eliminate") {
+    # Stop only when no admissible dose remains at or below the parent's
+    # recommendation; otherwise clamp to the highest admissible one.
+    if (is.na(rec)) return(list(stop = TRUE, rec = NA))  # nocov
+    admissible <- .bb_eliminate(x, ...)
+    if (admissible[rec]) return(list(stop = FALSE, rec = rec))
+    candidates <- which(admissible[seq_len(rec)])
+    if (length(candidates) == 0L) return(list(stop = TRUE, rec = NA))
+    return(list(stop = FALSE, rec = as.integer(max(candidates))))
   }
 
-  for (d in dose) {
-    if (d >= 1 && d <= length(exceedance) &&
-        !is.na(exceedance[d]) && exceedance[d] > x$confidence) {
-      return(TRUE)
-    }
+  # Monitoring mode: stop if a monitored dose fails the check, otherwise
+  # pass the parent's recommendation through unchanged.
+  monitored <- x$dose
+  if (identical(monitored, "recommended")) {
+    if (is.na(rec)) return(list(stop = FALSE, rec = rec))  # nocov
+    monitored <- rec
   }
-  FALSE
+  exceedance <- .bb_exceedance_probs(x)
+  monitored <- monitored[monitored >= 1 & monitored <= length(exceedance)]
+  ex <- exceedance[monitored]
+  if (any(!is.na(ex) & ex > x$confidence)) return(list(stop = TRUE, rec = NA))
+  list(stop = FALSE, rec = rec)
 }
 
 # -- S3 methods ---------------------------------------------------------
@@ -199,43 +221,18 @@ beta_binom_tox_selector <- function(parent_selector, dose, tox_threshold,
 #' @export
 continue.beta_binom_tox_selector <- function(x, ...) {
   if (!continue(x$parent, ...)) return(FALSE)
-  if (.bb_should_stop(x)) return(FALSE)
-  TRUE
+  !.bb_decide(x, ...)$stop
 }
 
 #' @export
 recommended_dose.beta_binom_tox_selector <- function(x, ...) {
-  if (.bb_should_stop(x)) return(NA)
-  rec <- recommended_dose(x$parent, ...)
-  # Monitoring modes (numeric dose, "recommended") only stop the trial;
-  # they pass the parent's recommendation through unchanged.
-  if (!identical(x$dose, "any") || is.na(rec)) return(rec)
-
-  admissible <- dose_admissible(x)
-  if (admissible[rec]) return(rec)
-
-  # Clamp to highest admissible dose at or below the recommendation
-  candidates <- which(admissible[seq_len(rec)])
-  if (length(candidates) == 0L) return(NA_integer_)  # nocov
-  as.integer(max(candidates))
+  .bb_decide(x, ...)$rec
 }
 
 #' @export
 dose_admissible.beta_binom_tox_selector <- function(x, ...) {
-  parent_admissible <- dose_admissible(x$parent, ...)
-  # Only dose = "any" eliminates doses. Monitoring modes leave the parent's
+  # Only elimination mode removes doses. Monitoring mode leaves the parent's
   # admissibility untouched, so e.g. TITE-CRM keeps its no-elimination design.
-  if (!identical(x$dose, "any")) return(parent_admissible)
-
-  exceedance <- .bb_exceedance_probs(x)
-  inadmissible <- !is.na(exceedance) & exceedance > x$confidence
-
-  # Cascade: if dose d is eliminated, all doses above d are also eliminated
-  # (matches BOIN/TITEgBOIN elimination rule)
-  first_elim <- which(inadmissible)[1]
-  if (!is.na(first_elim) && first_elim < length(inadmissible)) {
-    inadmissible[first_elim:length(inadmissible)] <- TRUE
-  }
-
-  parent_admissible & !inadmissible
+  if (x$mode == "eliminate") return(.bb_eliminate(x, ...))
+  dose_admissible(x$parent, ...)
 }

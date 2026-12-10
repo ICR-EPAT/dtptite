@@ -51,7 +51,7 @@ monitored dose fails the check. Otherwise the parent's recommendation
 and \code{dose_admissible()} pass through unchanged, and no dose is
 eliminated. Use \code{dose = 1} for early stopping with TITE-CRM, which has
 no dose elimination. With TITE-BOIN, \code{dose = 1} is the analogue of the
-BOIN/TITEgBOIN \code{extrasafe} rule (there with \code{confidence = cutoff.eli - offset}).
+BOIN/TITEgBOIN \code{extrasafe} rule (there with \code{confidence = cutoff.eli - offset} and \code{n_min = Neli}).
 \item \strong{Elimination} (\code{dose = "any"}): every dose with at least \code{n_min}
 patients is checked. A dose that fails the check is marked
 inadmissible, along with all doses above it, and \code{recommended_dose()}
@@ -60,8 +60,11 @@ admissible dose remains at or below the parent's recommendation. This
 is the BOIN/TITEgBOIN \code{cutoff.eli} elimination rule.
 }
 
-The two can be chained, e.g. BOIN elimination plus extra-safe stopping:
-\code{stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95, ...) |> stop_for_beta_binomial_toxicity(dose = 1, confidence = 0.90, ...)}.
+The two can be chained, e.g. BOIN elimination plus extra-safe stopping,
+with \code{n_min = 3} to match TITEgBOIN's \code{Neli = 3}:
+\code{stop_for_beta_binomial_toxicity(dose = "any", confidence = 0.95, n_min = 3, ...) |> stop_for_beta_binomial_toxicity(dose = 1, confidence = 0.90, n_min = 3, ...)}. TITEgBOIN applies \code{extrasafe} only
+while the current dose is 1; \code{dose = 1} here checks dose 1 at every
+decision.
 }
 \examples{
 library(escalation)
