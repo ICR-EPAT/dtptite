@@ -1,6 +1,6 @@
 Package: dtptite
 Title: Dose Transition Pathways for Time-to-Event Dose-Finding Designs
-Version: 0.1.0
+Version: 0.1.0.9
 Authors@R: c(
     person("Xiaoran", "Lai", , "xiaoran.lai@icr.ac.uk", role = c("aut", "cre")),
     person("The Institute of Cancer Research", role = "cph"),

@@ -1,3 +1,12 @@
+# dtptite 0.1.0.9 (development version)
+
+* `stop_for_beta_binomial_toxicity()` with a numeric `dose` or
+  `"recommended"` now only stops the trial; it no longer eliminates doses.
+  Dose elimination is done only by `dose = "any"` (#38).
+
+* `stop_for_beta_binomial_toxicity()` now uses a strict `>` against
+  `confidence`, as documented (was `>=`).
+
 # dtptite 0.1.0
 
 * First CRAN submission.

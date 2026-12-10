@@ -129,13 +129,15 @@ test_that("set_dtp_queue_size caps n_held in the event log", {
 # ===== (d) Termination path: CRM and BOIN =============================
 
 test_that("ended_by = 'stopped' fires for DTP+CRM in toxic scenario", {
-  # Toxic scenario + Beta-Binom stopping on dose 1
+  # Toxic scenario + Beta-Binom stopping on dose 1. Unlimited waits
+  # (t_max = Inf) let DLTs at dose 1 surface before the cap is reached, so
+  # the rule fires mid-wait in several replicates.
   true_prob_tox <- c(0.60, 0.70, 0.80, 0.90, 0.95)
 
   design <- get_dfcrm_tite(skeleton = skeleton, target = target) |>
     stop_for_beta_binomial_toxicity(dose = 1, tox_threshold = 0.25,
                                     confidence = 0.70) |>
-    apply_dtp(t_max = 35, obswin = 56) |>
+    apply_dtp(t_max = Inf, obswin = 56) |>
     stop_at_n(n = 24)
 
   set.seed(22)
