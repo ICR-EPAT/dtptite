@@ -1,18 +1,11 @@
 # dtptite 0.1.0.9 (development version)
 
-* `stop_for_beta_binomial_toxicity()` with a numeric `dose` (or
-  `"recommended"`) now only monitors the named dose(s): it stops the trial
-  when one fails the check and otherwise passes the parent's recommendation
-  and `dose_admissible()` through unchanged (#38). Before, it also eliminated
-  any dose that failed the check, plus all doses above it, which added dose
-  elimination to TITE-CRM designs that monitored only dose 1. BOIN-style
-  elimination is now only done by `dose = "any"`. With TITE-BOIN, `dose = 1`
-  is the analogue of the BOIN `extrasafe` rule and `dose = "any"` of the
-  `cutoff.eli` elimination rule; chain the two for both.
+* `stop_for_beta_binomial_toxicity()` with a numeric `dose` or
+  `"recommended"` now only stops the trial; it no longer eliminates doses.
+  Dose elimination is done only by `dose = "any"` (#38).
 
-* `stop_for_beta_binomial_toxicity()` now acts only when the posterior
-  exceedance probability is strictly greater than `confidence`, as documented
-  and as in BOIN/TITEgBOIN. It used `>=` before.
+* `stop_for_beta_binomial_toxicity()` now uses a strict `>` against
+  `confidence`, as documented (was `>=`).
 
 # dtptite 0.1.0
 
